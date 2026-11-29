@@ -299,8 +299,6 @@ void LavfInput::openfile(InputFileInfo& info)
     AVCodecParameters *cp = s->codecpar;
     info.fpsNum           = s->avg_frame_rate.num;
     info.fpsDenom         = s->avg_frame_rate.den;
-    info.timebaseNum      = s->time_base.num;
-    info.timebaseDenom    = s->time_base.den;
     h->vfr_input          = 1; //info->vfr;
 
     // if( !opt->b_accurate_fps )

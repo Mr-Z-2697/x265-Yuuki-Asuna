@@ -160,8 +160,8 @@ void MP4Output::setParam(x265_param *p_param)
     i_numframe = 0;
     i_delay_frames = p_param->bframes ? (p_param->bBPyramid ? 2 : 1) : 0;
 
-    i_media_timescale = (uint64_t)info.timebaseDenom;
-    i_time_inc = (uint64_t)info.timebaseNum;
+    i_media_timescale = (uint64_t)p_param->fpsNum;
+    i_time_inc = (uint64_t)p_param->fpsDenom;
     general_log(p_param, "mp4", X265_LOG_DEBUG, "Input Timebase: %lld/%lld\n", i_time_inc, i_media_timescale);
     fpsNum = p_param->fpsNum;
     fpsDenom = p_param->fpsDenom;

@@ -78,8 +78,8 @@ void MKVOutput::setParam(x265_param* p_param)
     p_mkv->d_width = static_cast<int>(dw);
     p_mkv->d_height = static_cast<int>(dh);
 
-    p_mkv->i_timebase_num = info.timebaseNum;
-    p_mkv->i_timebase_den = info.timebaseDenom;
+    p_mkv->i_timebase_num = p_param->fpsDenom;
+    p_mkv->i_timebase_den = p_param->fpsNum;
 
     bEnableWavefront = p_param->bEnableWavefront;
 
