@@ -662,7 +662,7 @@ namespace X265_NS {
         bitrate_prec = bitrate > 9999.5 ? 0 : bitrate > 999.5 ? 1 : 2;
         file_prec    = totalbytes < 1048576000 ? 2 : totalbytes < 10485760000 ? 1 : 0;
         file_num     = totalbytes < 1048576 ? (double) totalbytes / 1024. : (double) totalbytes / 1048576.;
-        file_unit    = totalbytes < 1048576 ? "K": "M";
+        file_unit    = totalbytes < 1048576 ? "Ki": "Mi";
         if (framesToBeEncoded)
         {
             ela        = (int)(elapsed / 1000000);
@@ -677,7 +677,7 @@ namespace X265_NS {
             estsz      = (double) totalbytes * framesToBeEncoded / (frameNum * 1024.);
             estsz_prec = estsz < 1024000 ? 2 : estsz < 10240000 ? 1 : 0;
             estsz_num  = estsz < 1024 ? estsz : estsz / 1024;
-            estsz_unit = estsz < 1024 ? "K" : "M";
+            estsz_unit = estsz < 1024 ? "Ki" : "Mi";
             snprintf(buf, sizeof(buf), "x265 [%.1f%%] %d/%d frames, %.*f fps, %.*f kb/s, %d:%02d:%02d, %.*f %sB, -%d:%02d:%02d, ~%.*f %sB",
                     percentage, frameNum, (param->chunkEnd ? param->chunkEnd : param->totalFrames), fps_prec, fps, bitrate_prec, bitrate,
                     ela_hh, ela_mm, ela_ss,

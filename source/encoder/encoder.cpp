@@ -3057,14 +3057,18 @@ void Encoder::printSummary()
             double elapsedEncodeTime = (double)(x265_mdate() - m_encodeStartTime) / 1000000;
             /* with temporal layering totDuration and numPics of each layers are equal. Else they can differ (VFR or pulldown) */
             double elapsedVideoTime = double(m_analyzeAll[layer].m_totDuration) * double(m_param->fpsDenom) / double(m_param->fpsNum);
-            double bitrate = (0.001f * m_analyzeAll[layer].m_accBits) / elapsedVideoTime;
+            uint64_t totalBits = m_analyzeAll[layer].m_accBits;
+            double bitrate = (0.001 * totalBits) / elapsedVideoTime;
             int hours = (int)elapsedEncodeTime / 3600;
             int minutes = (int)(elapsedEncodeTime / 60) % 60;
             double seconds = (int)elapsedEncodeTime % 60 + (elapsedEncodeTime - (int)elapsedEncodeTime);
+            uint64_t totalBytes = totalBits / 8;
+            double fileSize = totalBytes < 1048576 ? (double) totalBytes / 1024. : (double) totalBytes / 1048576.;
+            const char *fileSizeUnit = totalBytes < 1048576 ? "Ki": "Mi";
 
-            p += snprintf(buffer + p, sizeof(buffer) - p, "\nencoded %d frames in %d:%02d:%05.2f (%.2f fps), %.2f kb/s, Avg QP:%2.2lf", m_analyzeAll[layer].m_numPics,
+            p += snprintf(buffer + p, sizeof(buffer) - p, "\nencoded %d frames in %d:%02d:%05.2f (%.2f fps), %.2f kb/s, %.2f %sB, Avg QP:%2.2lf", m_analyzeAll[layer].m_numPics,
                          hours, minutes, seconds,
-                         m_analyzeAll[layer].m_numPics / elapsedEncodeTime, bitrate, m_analyzeAll[layer].m_totalQp / (double)m_analyzeAll[layer].m_numPics);
+                         m_analyzeAll[layer].m_numPics / elapsedEncodeTime, bitrate, fileSize, fileSizeUnit, m_analyzeAll[layer].m_totalQp / (double)m_analyzeAll[layer].m_numPics);
 
             if (m_param->bEnablePsnr)
             {
