@@ -1150,7 +1150,7 @@ ret:
                 {
                     m_cliopt.prevUpdateTime = 0;
                     m_cliopt.prevUpdateTimeFile = 0;
-                    m_cliopt.printStatus(outFrameCount);
+                    m_cliopt.printStatus(outFrameCount, m_encoder);
                 }
                 if (m_param->bStylish)
                     fprintf(stderr, "\n");

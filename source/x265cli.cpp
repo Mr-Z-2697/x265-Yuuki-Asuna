@@ -628,6 +628,11 @@ namespace X265_NS {
 
         int64_t elapsed = time - startTime;
 
+        x265_stats stats;
+        api->encoder_get_stats(encoder, &stats, sizeof(stats));
+
+        uint64_t totalbytes = stats.accBits / 8;
+
         if (strlen(param->pgfn) && frameNum && !(prevUpdateTimeFile && time - prevUpdateTimeFile < UPDATE_INTERVAL_FILE)) {
             // Update progress file
             sprintf(buf,
@@ -647,8 +652,6 @@ namespace X265_NS {
 
         double fps = elapsed > 0 ? frameNum * 1000000. / elapsed : 0;
         /* the encoder knows the duration of the output pictures (VFR, pulldown), the CLI does not */
-        x265_stats stats;
-        api->encoder_get_stats(encoder, &stats, sizeof(stats));
         double bitrate = stats.bitrate;
 
         int ela, ela_hh = 0, ela_mm = 0, ela_ss = 0;
