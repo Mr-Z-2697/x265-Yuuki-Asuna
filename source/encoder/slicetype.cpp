@@ -2324,8 +2324,13 @@ void Lookahead::slicetypeDecide()
                         frm.frameNum, m_param->maxNumReferences);
                 }
             }
+            /* m_extendGopBoundary is only computed by slicetypeAnalyse(), which a 2nd pass skips.
+             * In a 2nd pass the slice type comes from the 1st pass stats, which already applied
+             * --gop-lookahead, so allow the same extended interval instead of forcing a keyframe. */
+            bool bExtendGop = m_extendGopBoundary ||
+                (m_param->rc.bStatRead && m_param->gopLookahead && frm.sliceType != X265_TYPE_AUTO);
             if (((!m_param->bIntraRefresh || frm.frameNum == 0) && keyintTicksDelta > m_param->keyframeMax &&
-                (!m_extendGopBoundary || keyintTicksDelta > m_param->keyframeMax + m_param->gopLookahead)) ||
+                (!bExtendGop || keyintTicksDelta > m_param->keyframeMax + m_param->gopLookahead)) ||
                 (frm.frameNum == (m_param->chunkStart - 1)) || (frm.frameNum == m_param->chunkEnd))
             {
                 if (frm.sliceType == X265_TYPE_AUTO || frm.sliceType == X265_TYPE_I)
@@ -3129,7 +3134,7 @@ void Lookahead::vbvLookahead(Lowres **frames, int numFrames, int keyframe)
                     frames[j]->plannedSatd[frames[j]->indB] = frames[nextNonB]->plannedSatd[idx];
                     frames[j]->plannedType[frames[j]->indB] = frames[nextNonB]->plannedType[idx];
                     frames[j]->plannedBQpCoef[frames[j]->indB] = 0;
-                    frames[j]->plannedCpbDuration[frames[j]->indB++] = frames[nextNonB]->cpbDurationSecs;
+                    frames[j]->plannedCpbDuration[frames[j]->indB++] = frames[nextNonB]->plannedCpbDuration[idx];
                 }
             }
             idx++;
@@ -3220,7 +3225,7 @@ void Lookahead::vbvLookahead(Lowres **frames, int numFrames, int keyframe)
                 frames[j]->plannedSatd[frames[j]->indB] = satdCost;
                 frames[j]->plannedType[frames[j]->indB] = type;
                 frames[j]->plannedBQpCoef[frames[j]->indB] = bQpCoef;
-                frames[j]->plannedCpbDuration[frames[j]->indB++] = frames[nextB]->cpbDurationSecs;
+                frames[j]->plannedCpbDuration[frames[j]->indB++] = frames[i]->cpbDurationSecs;
             }
         }
         prevNonB = curNonB;
@@ -3312,6 +3317,14 @@ void Lookahead::slicetypeAnalyse(Lowres **frames, bool bKeyframe)
             keylimit = chunkStart;
         else if ((chunkEnd > 0) && (chunkEnd < keylimit))
             keylimit = chunkEnd;
+    }
+
+    /* Stop planning before the chunk start or end frame, so that frame can become a keyframe */
+    if (keylimit < m_param->keyframeMax)
+    {
+        int chunkFrameCnt = X265_MAX(0, keylimit + m_lastKeyframeNum - frames[0]->frameNum - 1);
+        keyIntFrameCnt = X265_MIN(keyIntFrameCnt, chunkFrameCnt);
+        keyIntFrameCntExtended = X265_MIN(keyIntFrameCntExtended, chunkFrameCnt + m_param->gopLookahead);
     }
 
     if (m_param->gopLookahead && keyIntFrameCnt <= m_param->bframes + 1)
@@ -3530,7 +3543,7 @@ void Lookahead::slicetypeAnalyse(Lowres **frames, bool bKeyframe)
             for (int j = numFrames; j > 0; --j)
             {
                 int diff = (int)(frames[j]->dispPicCount - m_lastKeyframe) + (int)frames[j]->durationPicCount;
-                if (diff >= m_param->keyframeMax && diff < minDiff)
+                if (diff > m_param->keyframeMax && diff < minDiff)
                 {
                     minDiff = diff;
                     nextIRAP = j;
@@ -4783,7 +4796,7 @@ void CostEstimateGroup::processTasks(int workerThreadID)
                         m_metld.computeBlockVariance(curFrame->m_fencPic, curFrame->m_mcstf->m_blockVariance, curFrame->m_mcstf->m_blockVarStride, e.blockRow, rowSize);
                 }
                 else if (e.MElevel == 3)
-                    m_metld.motionEstimationLumaDoubleRes(ref->mvs, ref->mvsStride, curFrame->m_fencPic, ref->picBuffer, ref->mvs2, ref->mvsStride2, 1, ref->error, e.blockRow, rowSize,
+                    m_metld.motionEstimationLumaDoubleRes(ref->mvs, ref->mvsStride, curFrame->m_fencPic, ref->picBuffer, ref->mvs2, ref->mvsStride2, 1, ref->error, ref->ssd, e.blockRow, rowSize,
                         curFrame->m_mcstf->m_blockVariance, curFrame->m_mcstf->m_blockVarStride);
             }
             else

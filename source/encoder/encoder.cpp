@@ -1843,7 +1843,10 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
             inFrame[layer]->m_forceqp = inputPic[0]->forceqp;
             inFrame[layer]->m_param = (m_reconfigure || m_reconfigureRc || m_param->bConfigRCFrame) ? m_latestParam : m_param;
 
-            if (inFrame[layer]->m_param->pictureStructure >= 0)
+            /* picStruct is ignored in VFR: the durations are given by durationInTicks */
+            if (inFrame[layer]->m_param->rc.bVfrFlag)
+                inFrame[layer]->m_picStruct = PIC_STRUCT_AUTO;
+            else if (inFrame[layer]->m_param->pictureStructure >= 0)
                 inFrame[layer]->m_picStruct = inFrame[layer]->m_param->pictureStructure;
             else if (inFrame[layer]->m_param->bEmitFrameFieldInfo)
                 inFrame[layer]->m_picStruct = inputPic[0]->picStruct;
@@ -1860,7 +1863,6 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
                 inFrame[layer]->m_timebase = ((double)inFrame[layer]->m_param->fpsDenom / (double)inFrame[layer]->m_param->fpsNum);
 
             inFrame[layer]->m_displayPicCount = m_clockTickCount;
-            inFrame[layer]->m_duration = g_deltaToDivisor[inFrame[layer]->m_picStruct];
 
             /*Copy reconfigured RC parameters to frame*/
             if (m_param->rc.rateControlMode == X265_RC_ABR)
@@ -1876,6 +1878,14 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
             /* Encoder holds a reference count until stats collection is finished */
             ATOMIC_INC(&inFrame[layer]->m_countRefEncoders);
         }
+
+        if (m_param->rc.bVfrFlag)
+            inFrame[0]->m_duration = X265_MAX(1u, inputPic[0]->durationInTicks); /* a duration is never zero */
+        else
+            inFrame[0]->m_duration = g_deltaToDivisor[inFrame[0]->m_picStruct];
+
+        for (int layer = 1; layer < m_param->numLayers; layer++)
+            inFrame[layer]->m_duration = inFrame[0]->m_duration;
 
         /* update presentation tick count */
         m_clockTickCount += inFrame[0]->m_duration;
@@ -2045,7 +2055,7 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
             if (!m_pocLast)
             {
                 /*One shot allocation of frames in OriginalPictureBuffer*/
-                int numFramesinOPB = X265_MAX(m_param->bframes, m_param->frameNumThreads) + 2;
+                int numFramesinOPB = X265_MAX(X265_MAX(m_param->bframes, m_param->frameNumThreads), 2 * m_param->mcstfFrameRange) + 2;
                 for (int i = 0; i < numFramesinOPB; i++)
                 {
                     Frame* dupFrame = new Frame;
@@ -2089,7 +2099,9 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
 
             //TODO: Add subsampling here if required
             inFrame[0]->m_mcstffencPic->copyFromFrame(inFrame[0]->m_fencPic);
+            m_lookahead->m_inputLock.acquire();
             m_lookahead->m_origPicBuf->addPicture(inFrame[0]);
+            m_lookahead->m_inputLock.release();
         }
 
         m_lookahead->addPicture(*inFrame[0], sliceType);
@@ -2342,6 +2354,7 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
 
                 if (m_param->bEnableTemporalFilter)
                 {
+                    m_lookahead->m_inputLock.acquire();
                     Frame* curFrame = m_lookahead->m_origPicBuf->m_mcstfPicList.getPOCMCSTF(outFrame->m_poc);
                     X265_CHECK(curFrame, "Outframe not found in DPB's mcstfPicList");
                     curFrame->m_refPicCnt[0]--;
@@ -2349,6 +2362,7 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
                     curFrame = m_lookahead->m_origPicBuf->m_mcstfOrigPicList.getPOCMCSTF(outFrame->m_poc);
                     X265_CHECK(curFrame, "Outframe not found in OPB's mcstfOrigPicList");
                     curFrame->m_refPicCnt[1]--;
+                    m_lookahead->m_inputLock.release();
                 }
 
                 /* Allow this frame to be recycled if no frame encoders are using it for reference */
@@ -2629,6 +2643,13 @@ int Encoder::encode(const x265_picture* pic_in, x265_picture* pic_out)
                 X265_CHECK(!m_lookahead->m_origPicBuf->m_mcstfOrigPicFreeList.empty(), "Frames not available in Encoded OPB");
 
                 Frame* dupFrame = m_lookahead->m_origPicBuf->m_mcstfOrigPicFreeList.popBackMCSTF();
+                if (!dupFrame)
+                {
+                    x265_log(m_param, X265_LOG_ERROR,
+                             "MCSTF: original picture buffer exhausted (mcstf-ref-range too large for bframes/frame-threads), aborting encode\n");
+                    m_aborted = true;
+                    return -1;
+                }
                 dupFrame->m_fencPic->copyFromFrame(frameEnc[0]->m_fencPic);
                 dupFrame->m_mcstffencPic->copyFromFrame(frameEnc[0]->m_mcstffencPic);
                 dupFrame->m_poc = frameEnc[0]->m_poc;
@@ -3248,7 +3269,8 @@ void Encoder::fetchStats(x265_stats *stats, size_t statsSizeBytes, int layer)
         {
             stats->globalSsim = m_analyzeAll[layer].m_globalSsim / stats->encodedPictureCount;
             stats->globalPsnr = (stats->globalPsnrY * 6 + stats->globalPsnrU + stats->globalPsnrV) / (8 * stats->encodedPictureCount);
-            stats->elapsedVideoTime = (double)stats->encodedPictureCount * m_param->fpsDenom / m_param->fpsNum;
+            /* durations are in VUI clock ticks: a picture is not one tick with VFR or pulldown */
+            stats->elapsedVideoTime = (double)m_analyzeAll[layer].m_totDuration * m_param->fpsDenom / m_param->fpsNum;
             stats->bitrate = (0.001f * stats->accBits) / stats->elapsedVideoTime;
         }
         else
@@ -4481,9 +4503,6 @@ void Encoder::configure(x265_param *p)
         p->limitReferences = 0;
     }
 
-    if (p->bSelectiveMCSTF && !p->bEnableTemporalFilter)
-        p->bEnableTemporalFilter = 1;
-
     if ((p->bEnableTemporalFilter) && (p->mcstfFrameRange > p->lookaheadDepth))
     {
         x265_log(p, X265_LOG_WARNING, "MCSTF frame range is greater than lookahead depth. Disabling MCSTF.\n");
@@ -4495,6 +4514,9 @@ void Encoder::configure(x265_param *p)
         x265_log(p, X265_LOG_WARNING, "selective-mcstf requires mcstf to be enabled. Disabling selective-mcstf.\n");
         p->bSelectiveMCSTF = 0;
     }
+
+    if (p->bEnableTemporalFilter)
+        x265_log(p, X265_LOG_INFO, "MCSTF temporal pre-filter enabled (alters source before encoding); use --no-mcstf to disable\n");
 
     if ((p->bEnableTemporalSubLayers > 2) && !p->bframes)
     {
@@ -4767,6 +4789,22 @@ void Encoder::configure(x265_param *p)
     {
         x265_log(p, X265_LOG_WARNING, "Cannot enforce a picture structure with Frame-duplication, ignoring the user picstruct.\n");
         p->pictureStructure = -1;
+    }
+
+    if (p->rc.bVfrFlag && (p->bEnableFrameDuplication || p->pictureStructure >= 0))
+    {
+        x265_log(p, X265_LOG_WARNING, "Cannot use frame duplication or pic-struct with VFR. Disabling both.\n");
+        p->pictureStructure = -1;
+        p->bEnableFrameDuplication = 0;
+    }
+
+    if (p->rc.bVfrFlag && p->rc.bStrictCbr)
+    {
+        /* With CBR, the CPB fills non-stop at the maximum rate. Access units must come
+         * regularly to empty it which is not the case with VFR.
+         * we also don't know what the user prefer (CBR or VFR), so it's better to abort. */
+        x265_log(p, X265_LOG_ERROR, "Cannot use VFR with CBR.\n");
+        m_aborted = true;
     }
 
 #ifdef ENABLE_HDR10_PLUS
